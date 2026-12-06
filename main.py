@@ -11,6 +11,7 @@ whitespace.
 """
 
 import os
+import re
 import sys
 
 ENTRY_TEXT = (
@@ -30,6 +31,8 @@ def validate(text):
     Valid means: 1-280 characters, exactly one line, no tabs or control
     characters, no doubled spaces, no leading/trailing whitespace, and
     exactly two sentences: the price call, then one sentence of reasoning.
+    It also checks the claimed drift percentage against the two prices in
+    the text: the call price and the starting price it drifts from.
     """
     problems = []
     if not isinstance(text, str):
@@ -59,6 +62,27 @@ def validate(text):
         problems.append("entry must start with the Bitcoin price call")
     if "00:00 UTC 8 December 2026" not in text:
         problems.append("entry must name the moment 00:00 UTC 8 December 2026")
+    # Consistency check: the drift percentage claimed in the reasoning
+    # ("about 2% lower") must match the two whole-dollar prices in the
+    # text. The call price is the first $-amount with a thousands comma
+    # ($43,200); the starting price is the last one ($44,196). Drift is
+    # (start - call) / start; tolerance is 0.5 percentage points.
+    whole_dollar = [m.group(1).replace(",", "") for m in
+                    re.finditer(r"\$([\d,]+)", text)
+                    if "," in m.group(1)]
+    claimed = re.search(r"about\s+([\d.]+)%", text)
+    if len(whole_dollar) >= 2 and claimed:
+        call_price = float(whole_dollar[0])
+        start_price = float(whole_dollar[-1])
+        if start_price > 0 and call_price < start_price:
+            drift = (start_price - call_price) / start_price * 100
+            claimed_pct = float(claimed.group(1))
+            if abs(drift - claimed_pct) > 0.5:
+                problems.append(
+                    "claimed drift %.2f%% does not match the prices "
+                    "$%s vs $%s (actual drift %.2f%%)"
+                    % (claimed_pct, whole_dollar[0], whole_dollar[-1],
+                       drift))
     return problems
 
 
